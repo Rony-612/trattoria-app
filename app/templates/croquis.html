@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Trattoria — Croquis</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.min.js"></script>
+<style>
+/* ============================================================
+   TOKENS — paleta y tipografía (ver decisiones de diseño)
+   ============================================================ */
+:root{
+  /* Fondos — crema cálida y blanco suave */
+  --bg:           #FBF8F3;
+  --bg-elevado:   #FFFFFF;
+  --bg-modal:     #FFFFFF;
+  --bg-input:     #F5F1EA;
+  --borde:        #DDD6CB;
+  --borde-suave:  #EDE8E1;
+  --texto:        #2D2519;
+  --texto-tenue:  #8A7D6E;
+
+  /* Estados — vivos pero suaves (pastel saturado) */
+  --libre:        #22C07A;
+  --libre-fondo:  #DDF6EC;
+  --ocupada:      #F0524A;
+  --ocupada-fondo:#FDECEA;
+  --reservada:    #F5A623;
+  --reservada-fondo:#FEF3DC;
+  --balcon-acento:#4A8FE7;
+  --balcon-fondo: #E1EDFC;
+  --acento-calido:#F07B45;
+  --alerta-tiempo:#F5A623;
+  --union:        #A855F7;
+
+  --radio:        12px;
+  --radio-chico:  8px;
+  --sombra:       0 10px 28px rgba(60,40,10,0.12);
+  --sombra-chica: 0 3px 10px rgba(60,40,10,0.08);
+
+  --display: 'Archivo Narrow', sans-serif;
+  --cuerpo: 'Inter', sans-serif;
+}
+
+*{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+html,body{margin:0; padding:0; height:100%; background:var(--bg); color:var(--texto); font-family:var(--cuerpo); overscroll-behavior:none;}
+button{font-family:inherit;}
+
+/* Foco visible para accesibilidad de teclado */
+:focus-visible{outline:2px solid var(--balcon-acento); outline-offset:2px;}
+
+/* ============================================================
+   LAYOUT GENERAL
+   ============================================================ */
+#app{display:flex; flex-direction:column; height:100vh; height:100dvh;}
+
+header.barra-superior{
+  display:flex; align-items:center; justify-content:space-between;
+  padding:10px 14px;
+  background:linear-gradient(135deg, #FFFFFF 0%, #F0F7FF 55%, #FFF8F0 100%);
+  border-bottom:1.5px solid #E0D8CE; flex-shrink:0; z-index:5;
+  box-shadow:0 3px 16px rgba(60,40,10,0.10);
+  gap:8px;
+}
+.barra-titulo{display:flex; flex-direction:column; gap:1px; min-width:0;}
+header.barra-superior h1{
+  font-family:var(--display); font-size:20px; font-weight:700; margin:0;
+  letter-spacing:0.5px;
+  background:linear-gradient(120deg, #2D2519 30%, var(--balcon-acento) 100%);
+  -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text;
+  white-space:nowrap;
+}
+.barra-superior-acciones{display:flex; align-items:center; gap:7px;}
+.btn-agregar-espera{
+  display:flex; align-items:center; gap:4px; padding:7px 12px;
+  background:linear-gradient(160deg, var(--balcon-acento), #2E72CC);
+  color:white; border:none; border-radius:999px;
+  font-size:12px; font-weight:600; font-family:var(--cuerpo); cursor:pointer;
+  box-shadow:0 2px 8px rgba(74,143,231,0.28);
+  transition:transform 0.12s, box-shadow 0.12s;
+  white-space:nowrap;
+}
+.btn-agregar-espera:active{transform:scale(0.96); box-shadow:0 1px 4px rgba(74,143,231,0.20);}
+.btn-agregar-espera .signo-mas{font-size:14px; font-weight:700; line-height:1;}
+.btn-meseros{background:var(--bg-elevado); border:1px solid var(--borde); box-shadow:none; color:var(--texto);}
+.btn-menu{
+  display:flex; align-items:center; justify-content:center;
+  width:32px; height:32px; padding:0;
+  background:var(--bg-elevado); border:1px solid var(--borde); border-radius:999px;
+  color:var(--texto); font-size:17px; line-height:1; cursor:pointer;
+  transition:transform 0.12s, border-color 0.12s;
+  flex-shrink:0;
+}
+.btn-menu:active{transform:scale(0.94);}
+.menu-desplegable{
+  position:fixed; top:58px; right:12px; z-index:40;
+  background:var(--bg-modal); border:1px solid var(--borde); border-radius:var(--radio);
+  box-shadow:var(--sombra); display:none; flex-direction:column; overflow:hidden;
+  min-width:185px;
+}
+.menu-desplegable.visible{display:flex;}
+.menu-item{
+  display:block; width:100%; text-align:left; padding:13px 16px;
+  background:none; border:none; border-bottom:1px solid var(--borde-suave);
+  color:var(--texto); font-size:14px; font-family:var(--cuerpo); font-weight:500;
+  cursor:pointer;
+}
+.menu-item:last-child{border-bottom:none;}
+.menu-item:active{background:var(--bg-elevado);}
+header.barra-superior .estado-conexion{
+  display:flex; align-items:center; gap:4px; font-size:10px; color:var(--texto-tenue);
+}
+}
+.punto-conexion{width:6px; height:6px; border-radius:50%; background:var(--ocupada); transition:background 0.2s; box-shadow:0 0 0 2px rgba(240,82,74,0.20); flex-shrink:0;}
+.punto-conexion.conectado{background:var(--libre); box-shadow:0 0 0 2px rgba(34,192,122,0.20);}
+
+/* Franja de "siguiente mesero" + contadores */
+.franja-info{
+  display:flex; gap:8px; padding:10px 16px; background:var(--bg);
+  border-bottom:1px solid var(--borde); flex-shrink:0; overflow-x:auto;
+  -webkit-overflow-scrolling:touch;
+}
+.chip{
+  display:flex; align-items:center; gap:6px; padding:7px 14px;
+  background:var(--bg-elevado); border-radius:999px; font-size:12.5px;
+  white-space:nowrap; border:1px solid var(--borde); flex-shrink:0;
+  cursor:pointer; transition:border-color 0.15s, transform 0.1s;
+}
+.chip:active{transform:scale(0.97);}
+.chip strong{color:var(--texto); font-weight:600;}
+.chip.con-alerta{border-color:var(--reservada); color:var(--reservada); background:var(--reservada-fondo);}
+.chip .num-badge{
+  background:var(--balcon-acento); color:white; border-radius:999px;
+  padding:1px 7px; font-size:11px; font-weight:700; font-family:var(--display);
+}
+
+/* Contenedor del croquis: scrollable, el SVG es más grande que la pantalla */
+#contenedor-croquis{
+  flex:1; overflow:auto; position:relative; -webkit-overflow-scrolling:touch;
+  background:
+    radial-gradient(ellipse 900px 500px at 50% 20%, #E8F5EC 0%, var(--bg) 70%);
+}
+#svg-croquis{ min-width: 680px; }
+#svg-croquis{display:block; touch-action:pan-x pan-y;}
+
+
+/* Mesa: grupo SVG */
+.mesa-grupo{cursor:pointer;}
+.mesa-grupo .cuerpo{
+  stroke-width:2.5px;
+  filter:drop-shadow(0 4px 8px rgba(60,40,10,0.10));
+  transition:fill 0.25s, stroke 0.25s, filter 0.15s;
+}
+.mesa-grupo:active .cuerpo{filter:drop-shadow(0 1px 3px rgba(60,40,10,0.08));}
+.mesa-grupo .numero{
+  font-family:var(--display); font-weight:700; fill:var(--texto);
+  text-anchor:middle; dominant-baseline:middle; pointer-events:none;
+  letter-spacing:0.3px;
+}
+.mesa-grupo .subtexto{
+  font-family:var(--cuerpo); font-weight:600; fill:rgba(45,37,25,0.72);
+  text-anchor:middle; dominant-baseline:middle; pointer-events:none;
+}
+.mesa-grupo.es-balcon .anillo-balcon{
+  fill:none; stroke:var(--balcon-acento); stroke-width:2px; stroke-dasharray:4 3;
+  opacity:0.85;
+}
+.mesa-grupo.candidata .marca-candidata{
+  fill:var(--reservada); stroke:var(--bg); stroke-width:1.5px;
+  filter:drop-shadow(0 1px 3px rgba(60,40,10,0.08));
+}
+.mesa-grupo.tiempo-excedido .cuerpo{
+  stroke:var(--alerta-tiempo); stroke-width:3.5px;
+  animation:pulso-alerta-tiempo 1.6s ease-in-out infinite;
+}
+@keyframes pulso-alerta-tiempo{
+  0%, 100% { stroke-opacity:1; }
+  50% { stroke-opacity:0.35; }
+}
+.mesa-grupo.seleccionando-union .cuerpo{
+  stroke:var(--union); stroke-width:3.5px;
+  filter:drop-shadow(0 0 7px rgba(168,85,247,0.35));
+}
+.mesa-grupo.no-elegible{opacity:0.35; cursor:default;}
+.marca-union{
+  fill:var(--union); stroke:var(--bg); stroke-width:1.5px;
+  filter:drop-shadow(0 1px 3px rgba(60,40,10,0.08));
+}
+.badge-orden-union{
+  font-family:var(--display); font-weight:700; fill:var(--union);
+  text-anchor:middle; pointer-events:none;
+}
+
+/* Línea de unión física entre mesas: halo oscuro + trazo lila
+   punteado encima, para que se note aunque las mesas queden cerca */
+.linea-union-halo{stroke:var(--bg); stroke-width:7px; stroke-linecap:round;}
+.linea-union{stroke:var(--union); stroke-width:3.5px; stroke-dasharray:1 7; stroke-linecap:round; opacity:0.95;}
+
+/* Barra flotante mientras se seleccionan mesas para unir */
+.barra-union-flotante{
+  position:fixed; left:12px; right:12px; bottom:calc(38vh + 14px); z-index:25;
+  background:var(--bg-modal); border:1.5px solid var(--union); border-radius:999px;
+  padding:10px 8px 10px 16px; display:flex; align-items:center; justify-content:space-between;
+  gap:10px; box-shadow:0 6px 20px rgba(168,85,247,0.15);
+}
+.barra-union-texto{font-size:13px; color:var(--texto-tenue);}
+.barra-union-texto strong{color:var(--texto); font-family:var(--display); font-weight:700;}
+.barra-union-botones{display:flex; gap:6px; flex-shrink:0;}
+
+/* ============================================================
+   PANEL INFERIOR — espera + candidatos a balcón (tabs)
+   ============================================================ */
+.panel-inferior{
+  background:var(--bg-elevado); border-top:1px solid var(--borde);
+  flex-shrink:0; max-height:38vh; display:flex; flex-direction:column;
+  box-shadow:0 -4px 16px rgba(60,40,10,0.08);
+}
+.tabs{display:flex; border-bottom:1px solid var(--borde);}
+.tab{
+  flex:1; padding:12px 8px; background:none; border:none; color:var(--texto-tenue);
+  font-size:13px; font-weight:600; font-family:var(--cuerpo); position:relative;
+  transition:color 0.15s;
+}
+.tab.activo{color:var(--texto);}
+.tab.activo::after{
+  content:''; position:absolute; bottom:-1px; left:12px; right:12px; height:2.5px;
+  background:linear-gradient(90deg, var(--balcon-acento), var(--acento-calido));
+  border-radius:2px;
+}
+.tab .contador{
+  display:inline-block; min-width:18px; padding:0 4px; margin-left:5px;
+  background:var(--borde); border-radius:999px; font-size:11px; font-family:var(--display);
+}
+.tab-contenido{overflow-y:auto; padding:10px 14px 14px;}
+.tab-panel{display:none;}
+.tab-panel.activo{display:block;}
+
+.vacio{color:var(--texto-tenue); font-size:13px; padding:20px 4px; text-align:center;}
+
+/* Ticket-stub: la pieza con personalidad — imita una papeleta de espera de host */
+.ticket{
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  padding:11px 13px; background:var(--bg); border-radius:var(--radio-chico); margin-bottom:8px;
+  border-left:3px solid var(--texto-tenue); position:relative;
+  box-shadow:var(--sombra-chica);
+}
+.ticket.primero{border-left-color:var(--reservada); background:linear-gradient(90deg, var(--reservada-fondo), var(--bg) 40%);}
+.ticket .ticket-num{
+  font-family:var(--display); font-weight:700; font-size:20px; color:var(--texto-tenue);
+  min-width:26px;
+}
+.ticket.primero .ticket-num{color:var(--reservada);}
+.ticket-info{flex:1; min-width:0;}
+.ticket-nombre{font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.ticket-detalle{font-size:12px; color:var(--texto-tenue); margin-top:1px;}
+.ticket-acciones{display:flex; gap:6px; flex-shrink:0;}
+
+.btn{
+  font-family:var(--cuerpo); font-weight:600; font-size:13px; padding:8px 14px;
+  border-radius:var(--radio-chico); border:none; cursor:pointer;
+  transition:opacity 0.15s, transform 0.1s, box-shadow 0.15s;
+}
+.btn:active{transform:scale(0.96);}
+.btn-primario{background:linear-gradient(160deg, var(--balcon-acento), #2E72CC); color:white; box-shadow:0 2px 8px rgba(74,143,231,0.25);}
+.btn-exito{background:linear-gradient(160deg, var(--libre), #1A9E5C); color:white; box-shadow:0 2px 8px rgba(34,192,122,0.25);}
+.btn-peligro{background:linear-gradient(160deg, var(--ocupada), #D93830); color:white; box-shadow:0 2px 8px rgba(240,82,74,0.25);}
+.btn-fantasma{background:var(--borde-suave); color:var(--texto); border:1px solid var(--borde);}
+.btn-sm{padding:6px 11px; font-size:12px;}
+.btn:disabled{opacity:0.4; cursor:default; box-shadow:none;}
+
+/* ============================================================
+   BOTTOM SHEET — modal de acción sobre una mesa
+   ============================================================ */
+.sheet-overlay{
+  position:fixed; inset:0; background:rgba(80,60,30,0.45); backdrop-filter:blur(2px); z-index:20;
+  opacity:0; pointer-events:none; transition:opacity 0.2s;
+}
+.sheet-overlay.visible{opacity:1; pointer-events:auto;}
+
+.sheet{
+  position:fixed; left:0; right:0; bottom:0; z-index:21;
+  background:var(--bg-modal); border-radius:20px 20px 0 0;
+  padding:8px 18px calc(20px + env(safe-area-inset-bottom));
+  transform:translateY(105%); transition:transform 0.25s cubic-bezier(.32,.72,0,1);
+  max-height:80vh; overflow-y:auto; box-shadow:0 -10px 34px rgba(60,40,10,0.12);
+  border-top:1px solid var(--borde-suave);
+}
+.sheet.visible{transform:translateY(0);}
+.sheet-handle{width:36px; height:4px; background:var(--borde); border-radius:999px; margin:6px auto 14px;}
+.sheet h2{font-family:var(--display); font-size:21px; margin:0 0 2px; font-weight:700; letter-spacing:0.2px;}
+.sheet .sheet-sub{color:var(--texto-tenue); font-size:13px; margin-bottom:16px;}
+
+.campo{margin-bottom:13px;}
+.campo label{display:block; font-size:12px; color:var(--texto-tenue); margin-bottom:6px; font-weight:600; letter-spacing:0.2px;}
+.campo input, .campo select{
+  width:100%; padding:11px 13px; border-radius:var(--radio-chico); border:1px solid var(--borde);
+  background:var(--bg-input); color:var(--texto); font-size:15px; font-family:var(--cuerpo);
+  transition:border-color 0.15s;
+}
+.campo input:focus, .campo select:focus{border-color:var(--balcon-acento); outline:none;}
+
+.fila-info{
+  display:flex; justify-content:space-between; padding:10px 0; border-bottom:1px solid var(--borde-suave);
+  font-size:14px;
+}
+.fila-info:last-of-type{border-bottom:none;}
+.fila-info span:first-child{color:var(--texto-tenue);}
+.fila-info span:last-child{font-weight:600;}
+
+.acciones-sheet{display:flex; flex-direction:column; gap:9px; margin-top:16px;}
+.acciones-sheet .btn{padding:13px; font-size:14.5px; width:100%;}
+
+/* Banda de sugerencia tras liberar una mesa */
+.banda-sugerencia{
+  background:var(--reservada-fondo); border:1px solid var(--reservada); border-radius:10px;
+  padding:12px; margin-bottom:14px;
+}
+.banda-sugerencia .titulo-sug{font-size:12px; color:var(--reservada); font-weight:700; text-transform:uppercase; letter-spacing:0.4px; margin-bottom:4px;}
+
+/* Toast simple de confirmación */
+#toast{
+  position:fixed; bottom:calc(38vh + 18px); left:50%; transform:translateX(-50%) translateY(10px);
+  background:var(--bg-elevado); border:1px solid var(--borde); color:var(--texto);
+  padding:11px 20px; border-radius:999px; font-size:13px; font-weight:500;
+  box-shadow:var(--sombra); z-index:30; opacity:0; pointer-events:none;
+  transition:opacity 0.2s, transform 0.2s; max-width:88vw; text-align:center;
+}
+#toast.visible{opacity:1; transform:translateX(-50%) translateY(0);}
+
+/* Respeta reduced-motion */
+@media (prefers-reduced-motion: reduce){
+  *{transition-duration:0.01ms !important; animation-duration:0.01ms !important; animation-iteration-count:1 !important;}
+}
+
+/* ============================================================
+   PANEL DE MESEROS (dentro del sheet)
+   ============================================================ */
+.lista-meseros{display:flex; flex-direction:column; gap:7px; margin-bottom:4px;}
+.fila-mesero{
+  display:flex; align-items:center; gap:10px; padding:9px 11px;
+  background:var(--bg); border-radius:8px; border:1px solid var(--borde);
+}
+.fila-mesero .orden-badge{
+  font-family:var(--display); font-weight:700; font-size:15px; color:var(--texto-tenue);
+  min-width:20px; text-align:center;
+}
+.fila-mesero.activo .orden-badge{color:var(--libre);}
+.fila-mesero .nombre-mesero{flex:1; font-weight:600; font-size:14px;}
+.fila-mesero.inactivo .nombre-mesero{color:var(--texto-tenue); text-decoration:line-through;}
+.subtitulo-seccion{
+  font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:0.4px;
+  color:var(--texto-tenue); margin:18px 0 8px;
+}
+.subtitulo-seccion:first-of-type{margin-top:4px;}
+.chip-catalogo{
+  display:inline-flex; align-items:center; gap:6px; padding:8px 13px;
+  background:var(--bg); border:1px solid var(--borde); border-radius:999px;
+  font-size:13px; font-weight:600; margin:0 6px 6px 0; cursor:pointer;
+}
+.chip-catalogo:active{transform:scale(0.96);}
+.contenedor-chips-catalogo{display:flex; flex-wrap:wrap;}
+
+/* ============================================================
+   REPORTES — grilla de métricas
+   ============================================================ */
+.grid-metricas{
+  display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:14px 0 6px;
+}
+.metrica{
+  background:linear-gradient(160deg, #FFFFFF, var(--bg)); border:1px solid var(--borde); border-radius:var(--radio-chico);
+  padding:14px 12px; text-align:center;
+}
+.metrica-valor{font-family:var(--display); font-weight:700; font-size:27px; color:var(--texto); letter-spacing:0.3px;}
+.metrica-label{font-size:11.5px; color:var(--texto-tenue); margin-top:3px;}
+
+</style>
+</head>
+<body>
+<div id="app">
+
+  <header class="barra-superior">
+    <div class="barra-titulo">
+      <h1>Trattoria</h1>
+      <div class="estado-conexion">
+        <span class="punto-conexion" id="punto-conexion"></span>
+        <span id="texto-conexion">conectando…</span>
+      </div>
+    </div>
+    <div class="barra-superior-acciones">
+      <button class="btn-agregar-espera btn-meseros" id="btn-meseros" aria-label="Gestionar meseros" title="Meseros del turno">
+        <span aria-hidden="true">👤</span> Meseros
+      </button>
+      <button class="btn-agregar-espera" id="btn-fab" aria-label="Agregar grupo a la espera" title="Agregar a la espera">
+        <span class="signo-mas" aria-hidden="true">+</span><span>Espera</span>
+      </button>
+      <button class="btn-menu" id="btn-menu" aria-label="Más opciones" title="Más opciones">⋮</button>
+    </div>
+  </header>
+
+  <div class="menu-desplegable" id="menu-desplegable">
+    <button class="menu-item" id="menu-item-reportes">📊 Reportes</button>
+    <button class="menu-item" id="menu-item-cerrar-turno">🔒 Cerrar turno</button>
+  </div>
+
+  <div class="franja-info" id="franja-info">
+    <!-- chips de mesero siguiente / espera / candidatos se inyectan aquí -->
+  </div>
+
+  <div id="contenedor-croquis">
+    <svg id="svg-croquis" viewBox="60 40 1240 760" xmlns="http://www.w3.org/2000/svg"></svg>
+  </div>
+
+  <div class="panel-inferior">
+    <div class="tabs">
+      <button class="tab activo" data-tab="espera">Espera <span class="contador" id="contador-espera">0</span></button>
+      <button class="tab" data-tab="balcon">Candidatos a balcón <span class="contador" id="contador-balcon">0</span></button>
+    </div>
+    <div class="tab-contenido">
+      <div class="tab-panel activo" id="panel-espera"></div>
+      <div class="tab-panel" id="panel-balcon"></div>
+    </div>
+  </div>
+
+</div>
+
+<!-- Overlay + bottom sheet de acciones sobre una mesa -->
+<div class="sheet-overlay" id="sheet-overlay"></div>
+<div class="sheet" id="sheet">
+  <div class="sheet-handle"></div>
+  <div id="sheet-contenido"></div>
+</div>
+
+<div id="toast"></div>
+
+<script src="{{ url_for('static', filename='croquis.js') }}"></script>
+</body>
+</html>
