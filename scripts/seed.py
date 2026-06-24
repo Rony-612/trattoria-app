@@ -27,9 +27,12 @@ from app.models import Mesero, MeseroTurno, Mesa, MesaEstado, TurnoActual
 # ============================================================
 
 MESEROS = [
-    {"nombre": "Ana"},
-    {"nombre": "Juan"},
-    {"nombre": "Pedro"},
+    {"nombre": "Eloy"},
+    {"nombre": "Misael"},
+    {"nombre": "Mauricio"},
+    {"nombre": "Hugo"},
+    {"nombre": "Ricardo"},
+    {"nombre": "Rolmy"},
 ]
 # Nota: esto siembra el CATÁLOGO permanente de meseros (solo nombres).
 # No los activa en ningún turno: eso lo hace la host cada día desde
