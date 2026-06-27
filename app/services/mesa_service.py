@@ -41,6 +41,11 @@ def _obtener_mesa_o_error(mesa_id: int) -> Mesa:
     return mesa
 
 
+def _cantidad_meseros(num_personas: int) -> int:
+    """1 mesero por cada 6 personas completas. Mínimo 1."""
+    return max(1, num_personas // 6) if num_personas >= 12 else 1
+
+
 def ocupar_mesa(
     mesa_id: int,
     cliente_nombre: str,
@@ -49,18 +54,17 @@ def ocupar_mesa(
     espera_id: int | None = None,
 ) -> MesaEstado:
     """
-    Ocupa una mesa libre.
-
-    - Si mesero_id es None, se asigna automáticamente el siguiente
-      mesero en el ciclo FIFO (caso normal: alguien llega y se sienta).
-    - Si mesero_id viene dado, se respeta (la host decide manualmente).
-    - Si espera_id viene dado, significa que este grupo VENÍA de la
-      cola de espera; se marca como atendido ahí.
-    - Si la mesa es NORMAL (no balcón) y num_personas <= 5, el grupo
-      entra automáticamente a la fila de candidatos a cambio de balcón.
-
-    Lanza MesaNoDisponibleError si la mesa no está libre.
+    Ocupa una mesa libre asignando tantos meseros como indique
+    _cantidad_meseros(num_personas). Si mesero_id es None (caso normal),
+    se toman del ciclo FIFO los que sean necesarios y el puntero avanza
+    tantos lugares como meseros se asignaron. Si mesero_id viene dado
+    (override manual del frontend), se usa ese como principal y el
+    puntero avanza 1.
     """
+    from app.services.mesero_service import (
+        obtener_turno_actual, _meseros_activos_ordenados
+    )
+
     mesa = _obtener_mesa_o_error(mesa_id)
     estado = mesa.estado
 
@@ -69,14 +73,38 @@ def ocupar_mesa(
             f"Mesa {mesa.numero} no está libre (estado actual: {estado.estado})."
         )
 
+    cantidad = _cantidad_meseros(num_personas)
+    activos = _meseros_activos_ordenados()
+
     if mesero_id is None:
-        mesero = asignar_siguiente_mesero()
-        mesero_id = mesero.id
+        # Asignar automáticamente `cantidad` meseros consecutivos del FIFO
+        if not activos:
+            raise Exception("No hay meseros activos en este turno.")
+        turno = obtener_turno_actual()
+        inicio = turno.mesero_index % len(activos)
+        ids_asignados = [
+            activos[(inicio + i) % len(activos)].mesero_id
+            for i in range(min(cantidad, len(activos)))
+        ]
+        turno.mesero_index = (inicio + len(ids_asignados)) % len(activos)
+        db.session.commit()
+        mesero_id = ids_asignados[0]
+        meseros_extra = ids_asignados[1:]
+    else:
+        # Override manual: avanzar el puntero `cantidad` lugares desde el mesero elegido
+        meseros_extra = []
+        if activos:
+            turno = obtener_turno_actual()
+            ids = [m.mesero_id for m in activos]
+            inicio = ids.index(mesero_id) if mesero_id in ids else turno.mesero_index
+            turno.mesero_index = (inicio + cantidad) % len(activos)
+            db.session.commit()
 
     estado.estado = "ocupada"
     estado.cliente_nombre = cliente_nombre
     estado.num_personas = num_personas
     estado.mesero_id = mesero_id
+    estado.meseros_extra_ids = ",".join(str(i) for i in meseros_extra) if meseros_extra else None
     estado.hora_ocupacion = ahora_utc()
 
     if espera_id is not None:
@@ -102,6 +130,7 @@ def ocupar_mesa(
             otra_estado.cliente_nombre = cliente_nombre
             otra_estado.num_personas = num_personas
             otra_estado.mesero_id = mesero_id
+            otra_estado.meseros_extra_ids = estado.meseros_extra_ids
             otra_estado.hora_ocupacion = estado.hora_ocupacion
             otra_estado.venia_de_espera = estado.venia_de_espera
             otra_estado.tiempo_espera_minutos_origen = estado.tiempo_espera_minutos_origen
@@ -155,6 +184,7 @@ def liberar_mesa(mesa_id: int, descartar_historial: bool = False) -> dict:
                 venia_de_espera=estado.venia_de_espera,
                 tiempo_espera_minutos=estado.tiempo_espera_minutos_origen,
                 descartado=False,
+                fecha_turno=hora_fin.strftime("%Y-%m-%d"),
             )
         )
 
@@ -163,6 +193,7 @@ def liberar_mesa(mesa_id: int, descartar_historial: bool = False) -> dict:
     estado.cliente_nombre = None
     estado.num_personas = None
     estado.mesero_id = None
+    estado.meseros_extra_ids = None
     estado.hora_ocupacion = None
     estado.venia_de_espera = False
     estado.tiempo_espera_minutos_origen = None
@@ -179,6 +210,7 @@ def liberar_mesa(mesa_id: int, descartar_historial: bool = False) -> dict:
             otra_estado.cliente_nombre = None
             otra_estado.num_personas = None
             otra_estado.mesero_id = None
+            otra_estado.meseros_extra_ids = None
             otra_estado.hora_ocupacion = None
             otra_estado.venia_de_espera = False
             otra_estado.tiempo_espera_minutos_origen = None
@@ -261,6 +293,7 @@ def cambiar_a_balcon(mesa_origen_id: int, mesa_balcon_id: int) -> dict:
     origen_estado.cliente_nombre = None
     origen_estado.num_personas = None
     origen_estado.mesero_id = None
+    origen_estado.meseros_extra_ids = None
     origen_estado.hora_ocupacion = None
     origen_estado.venia_de_espera = False
     origen_estado.tiempo_espera_minutos_origen = None

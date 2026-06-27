@@ -54,9 +54,27 @@ class MesaEstado(db.Model):
     # liberar la mesa.
     venia_de_espera = db.Column(db.Boolean, nullable=False, default=False)
     tiempo_espera_minutos_origen = db.Column(db.Integer)
+    # IDs adicionales separados por coma, ej. "3,5" — el mesero principal sigue en mesero_id
+    meseros_extra_ids = db.Column(db.String(200), nullable=True)
 
     mesa = db.relationship("Mesa", back_populates="estado")
     mesero = db.relationship("Mesero")
+
+    def _todos_meseros(self):
+        """Lista de objetos Mesero: el principal + los extras."""
+        from app.models.mesero import Mesero as MeseroModel
+        result = []
+        if self.mesero:
+            result.append(self.mesero)
+        if self.meseros_extra_ids:
+            from app.extensions import db as _db
+            for mid in self.meseros_extra_ids.split(","):
+                mid = mid.strip()
+                if mid:
+                    m = _db.session.get(MeseroModel, int(mid))
+                    if m:
+                        result.append(m)
+        return result
 
     def to_dict(self):
         minutos_transcurridos = None
@@ -64,12 +82,14 @@ class MesaEstado(db.Model):
             delta = ahora_utc() - self.hora_ocupacion
             minutos_transcurridos = int(delta.total_seconds() // 60)
 
+        todos = self._todos_meseros()
         return {
             "estado": self.estado,
             "cliente_nombre": self.cliente_nombre,
             "num_personas": self.num_personas,
             "mesero_id": self.mesero_id,
             "mesero_nombre": self.mesero.nombre if self.mesero else None,
+            "meseros": [{"id": m.id, "nombre": m.nombre} for m in todos],
             "hora_ocupacion": (
                 self.hora_ocupacion.isoformat() if self.hora_ocupacion else None
             ),

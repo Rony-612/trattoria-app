@@ -32,30 +32,17 @@ def _mesa_o_404(mesa_id: int):
 @api_bp.route("/mesa/<int:mesa_id>/ocupar", methods=["POST"])
 @manejar_errores_negocio
 def ocupar_mesa(mesa_id):
-    """
-    Sienta a un grupo en una mesa libre.
+    data = request.get_json(silent=True) or {}
+    num_personas = data.get("num_personas")
+    if not num_personas or int(num_personas) < 1:
+        return jsonify({"error": "Falta el número de personas"}), 400
 
-    Body JSON:
-      cliente_nombre (str, requerido)
-      num_personas (int, requerido)
-      mesero_id (int, opcional) — si se omite, se asigna automático
-        el siguiente del ciclo FIFO.
-      espera_id (int, opcional) — si este grupo venía de la cola de
-        espera, lo marca como atendido ahí.
-
-    Si la mesa es normal (no balcón) y num_personas <= 5, el grupo
-    entra automáticamente a la fila de candidatos a cambio de balcón
-    (esto lo hace mesa_service, no esta vista).
-    """
-    data, error = cuerpo_json_requerido(request, ["cliente_nombre", "num_personas"])
-    if error:
-        return error
-
+    mesero_id = data.get("mesero_id")
     estado = mesa_service.ocupar_mesa(
         mesa_id=mesa_id,
-        cliente_nombre=data["cliente_nombre"],
-        num_personas=data["num_personas"],
-        mesero_id=data.get("mesero_id"),
+        cliente_nombre="",
+        num_personas=int(num_personas),
+        mesero_id=int(mesero_id) if mesero_id else None,
         espera_id=data.get("espera_id"),
     )
     mesa = db.session.get(Mesa, mesa_id)

@@ -58,6 +58,26 @@ def ranking_mesas():
 @api_bp.route("/reportes/completo", methods=["GET"])
 def reporte_completo():
     """Los tres anteriores juntos, para pintar la pantalla de reportes en un solo GET."""
+    fecha_turno = request.args.get("fecha")  # "YYYY-MM-DD" — filtra por día exacto
     desde = _parsear_fecha(request.args.get("desde"))
     hasta = _parsear_fecha(request.args.get("hasta"))
-    return jsonify(reporte_service.reporte_completo(desde, hasta)), 200
+    return jsonify(reporte_service.reporte_completo(desde, hasta, fecha_turno)), 200
+
+
+@api_bp.route("/reportes/dias", methods=["GET"])
+def dias_disponibles():
+    """Lista de fechas (YYYY-MM-DD) con historial registrado, más recientes primero."""
+    from app.models import HistorialServicio
+    from app.extensions import db
+    filas = (
+        db.session.query(HistorialServicio.fecha_turno)
+        .filter(HistorialServicio.descartado == False,
+                HistorialServicio.fecha_turno != None)
+        .distinct()
+        .order_by(HistorialServicio.fecha_turno.desc())
+        .all()
+    )
+    # También incluir registros viejos sin fecha_turno agrupados como "sin fecha"
+    sin_fecha = HistorialServicio.query.filter_by(descartado=False, fecha_turno=None).count()
+    dias = [f[0] for f in filas]
+    return jsonify({"dias": dias, "sin_fecha": sin_fecha > 0}), 200

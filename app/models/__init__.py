@@ -6,6 +6,7 @@ from app.models.espera import Espera
 from app.models.candidato_balcon import CandidatoBalcon
 from app.models.turno_actual import TurnoActual
 from app.models.historial import HistorialServicio
+from app.models.reservacion import Reservacion
 
 __all__ = [
     "Mesero",
@@ -18,4 +19,5 @@ __all__ = [
     "CandidatoBalcon",
     "TurnoActual",
     "HistorialServicio",
+    "Reservacion",
 ]

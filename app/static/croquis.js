@@ -2,11 +2,14 @@
    ESTADO GLOBAL
    ============================================================ */
 let estado = { mesas: [], meseros: [], cola_espera: [], candidatos_balcon: [], mesas_unidas: [], minutos_alerta_mesa: 60 };
-let mesaSeleccionada = null;     // mesa actualmente abierta en el sheet
-let ofertaBalconPendiente = null; // {mesaOrigenId, mesaBalconId} mientras se confirma
-let siguienteMesero = null;      // dato REAL del servidor (no aproximado), ver refrescarSiguienteMesero()
-let catalogoMeseros = [];        // catálogo permanente completo, se carga al abrir el panel de meseros
-let sheetMeserosAbierto = false; // true mientras el panel de gestión de meseros está visible
+let mesaSeleccionada = null;
+let ofertaBalconPendiente = null;
+let siguienteMesero = null;
+let catalogoMeseros = [];
+let sheetMeserosAbierto = false;
+let reservaciones = [];          // lista de reservaciones activas del día
+let reservaASentar = null;       // reservación que se está asignando a mesa
+let alertasReservaYaEmitidas = new Set(); // ids ya alertados
 
 const COLORES_ESTADO = {
   libre:     { cuerpo: "var(--bg-elevado)", borde: "var(--libre)" },
@@ -44,9 +47,120 @@ async function cargaInicial() {
     estado = await resp.json();
     renderTodo();
     refrescarSiguienteMesero();
+    await cargarReservaciones();
   } catch (e) {
     console.error("No se pudo cargar el estado inicial:", e);
   }
+}
+
+async function cargarReservaciones() {
+  try {
+    const resp = await fetch("/api/reservaciones");
+    reservaciones = await resp.json();
+    renderPanelReservaciones();
+    renderFranjaInfo();
+    verificarAlertasReservaciones();
+  } catch(e) { console.error("No se pudieron cargar reservaciones:", e); }
+}
+
+function minutosParaReserva(horaStr) {
+  const ahora = new Date();
+  const minutosAhora = ahora.getHours() * 60 + ahora.getMinutes();
+  const [h, m] = horaStr.split(":").map(Number);
+  return (h * 60 + m) - minutosAhora;
+}
+
+function verificarAlertasReservaciones() {
+  reservaciones.filter(r => !r.atendida && !r.cancelada).forEach(r => {
+    const diff = minutosParaReserva(r.hora_reserva);
+    // Alerta cuando faltan entre 25 y 35 minutos (una sola vez)
+    if (diff >= 25 && diff <= 35 && !alertasReservaYaEmitidas.has(r.id)) {
+      alertasReservaYaEmitidas.add(r.id);
+      mostrarToast(`⏰ ${r.nombre} llega a las ${r.hora_reserva} — asigna una mesa ahora`, 9000);
+      tocarAlertas();
+      // Activar el tab de reservaciones para que sea visible
+      activarTab("reservaciones");
+    }
+  });
+  // Re-renderizar panel para actualizar badges de tiempo
+  renderPanelReservaciones();
+}
+
+function tocarAlertas() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [880, 660, 880].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.3, ctx.currentTime + i * 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.18 + 0.15);
+      osc.start(ctx.currentTime + i * 0.18);
+      osc.stop(ctx.currentTime + i * 0.18 + 0.15);
+    });
+  } catch(e) {}
+}
+
+function renderPanelReservaciones() {
+  const cont = document.getElementById("panel-reservaciones");
+  if (!cont) return;
+  const resActivas = reservaciones.filter(r => !r.atendida && !r.cancelada)
+    .sort((a, b) => a.hora_reserva.localeCompare(b.hora_reserva));
+  document.getElementById("contador-reservaciones").textContent = resActivas.length;
+
+  if (resActivas.length === 0) {
+    cont.innerHTML = `<div class="vacio">Sin reservaciones para hoy.</div>`;
+    return;
+  }
+
+  cont.innerHTML = "";
+  resActivas.forEach((r, i) => {
+    const diff = minutosParaReserva(r.hora_reserva);
+    const urgente = diff >= 0 && diff <= 35;  // amarillo: faltan 35 min o menos
+    const pasada = diff < 0;                   // rojo: ya pasó la hora
+    let tiempoBadge = "";
+    if (pasada) tiempoBadge = `<span style="color:var(--ocupada);font-weight:700;">hace ${Math.abs(diff)} min</span>`;
+    else if (diff <= 60) tiempoBadge = `<span style="color:${urgente ? "var(--reservada)" : "var(--texto-tenue)"}; font-weight:${urgente?"700":"400"};">en ${diff} min</span>`;
+
+    const ticket = document.createElement("div");
+    ticket.className = "ticket" + (i === 0 && !urgente ? " primero" : "");
+    if (urgente || pasada) ticket.style.cssText = "border-left-color:var(--reservada); background:linear-gradient(90deg,var(--reservada-fondo),var(--bg) 40%);";
+    ticket.innerHTML = `
+      <div class="ticket-num" style="font-size:13px; min-width:42px; line-height:1.3;">${r.hora_reserva}<br>${tiempoBadge}</div>
+      <div class="ticket-info">
+        <div class="ticket-nombre">${escapeHtml(r.nombre)}</div>
+        <div class="ticket-detalle">${r.num_personas} personas${r.telefono ? " · " + escapeHtml(r.telefono) : ""}${urgente ? " · ⚠️ llega pronto" : ""}</div>
+      </div>
+      <div class="ticket-acciones">
+        <button class="btn btn-exito btn-sm" data-accion="sentar-reserva" data-id="${r.id}">Reservar mesa</button>
+        <button class="btn btn-fantasma btn-sm" data-accion="cancelar-reserva" data-id="${r.id}">✕</button>
+      </div>
+    `;
+    cont.appendChild(ticket);
+  });
+
+  cont.querySelectorAll('[data-accion="sentar-reserva"]').forEach(btn => {
+    btn.addEventListener("click", () => iniciarSentarDesdeReserva(btn.dataset.id));
+  });
+  cont.querySelectorAll('[data-accion="cancelar-reserva"]').forEach(btn => {
+    btn.addEventListener("click", () => cancelarReservacion(btn.dataset.id));
+  });
+}
+
+function iniciarSentarDesdeReserva(resId) {
+  const r = reservaciones.find(rr => String(rr.id) === String(resId));
+  if (!r) return;
+  reservaASentar = r;
+  mostrarToast(`Toca la mesa que se reservará para ${r.nombre}`, 5000);
+  renderFranjaInfo(); // muestra chip de "reservando a..."
+}
+
+async function cancelarReservacion(resId) {
+  if (!confirm("¿Cancelar esta reservación?")) return;
+  await post(`/api/reservaciones/${resId}/cancelar`);
+  await cargarReservaciones();
+  mostrarToast("Reservación cancelada");
 }
 
 /* El servidor calcula esto contra el puntero REAL del ciclo FIFO
@@ -314,7 +428,17 @@ function renderFranjaInfo() {
       () => { esperaASentar = null; renderFranjaInfo(); }
     );
     cont.appendChild(chip);
-    return; // mientras esto está activo, no distraer con el resto de chips
+    return;
+  }
+
+  if (reservaASentar) {
+    const chip = crearChip(
+      `Reservando para <strong>${escapeHtml(reservaASentar.nombre)}</strong> — toca una mesa libre para asignarla (o cancela)`,
+      "alerta",
+      () => { reservaASentar = null; renderFranjaInfo(); }
+    );
+    cont.appendChild(chip);
+    return;
   }
 
   if (siguienteMesero) {
@@ -329,6 +453,8 @@ function renderFranjaInfo() {
 
   cont.appendChild(crearChip(`<span class="num-badge">${estado.cola_espera.length}</span> en espera`, null, () => activarTab("espera")));
   cont.appendChild(crearChip(`<span class="num-badge">${estado.candidatos_balcon.length}</span> candidatos a balcón`, null, () => activarTab("balcon")));
+  const resActivas = reservaciones.filter(r => !r.atendida && !r.cancelada);
+  cont.appendChild(crearChip(`<span class="num-badge">${resActivas.length}</span> reservaciones`, null, () => activarTab("reservaciones")));
 }
 
 function crearChip(htmlInterno, variante, onClick) {
@@ -630,9 +756,28 @@ async function abrirSheetReportes() {
   cont.innerHTML = `<h2>Reportes</h2><div class="vacio">Cargando…</div>`;
   abrirSheet();
 
+  // Cargar días disponibles primero
+  let dias = [];
+  try {
+    const resp = await fetch("/api/reportes/dias");
+    const data = await resp.json();
+    dias = data.dias || [];
+  } catch(e) {}
+
+  // Usar hoy por defecto si está disponible, si no el más reciente
+  const hoy = new Date().toISOString().slice(0, 10);
+  const fechaDefault = dias.includes(hoy) ? hoy : (dias[0] || null);
+
+  await cargarYRenderReporte(fechaDefault, dias);
+}
+
+async function cargarYRenderReporte(fecha, dias) {
+  const cont = document.getElementById("sheet-contenido");
+  const url = fecha ? `/api/reportes/completo?fecha=${fecha}` : "/api/reportes/completo";
+
   let reporte;
   try {
-    const resp = await fetch("/api/reportes/completo");
+    const resp = await fetch(url);
     reporte = await resp.json();
   } catch (e) {
     cont.innerHTML = `<h2>Reportes</h2><div class="vacio">No se pudo cargar el reporte.</div>
@@ -641,16 +786,32 @@ async function abrirSheetReportes() {
     return;
   }
 
-  renderSheetReportes(reporte);
+  renderSheetReportes(reporte, fecha, dias);
 }
 
-function renderSheetReportes(reporte) {
+function formatearFecha(iso) {
+  if (!iso) return "Sin fecha";
+  const [y, m, d] = iso.split("-");
+  const meses = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
+  return `${parseInt(d)} ${meses[parseInt(m)-1]} ${y}`;
+}
+
+function renderSheetReportes(reporte, fechaActual, dias) {
   const cont = document.getElementById("sheet-contenido");
   const r = reporte.resumen;
 
+  const selectorDias = dias && dias.length > 0 ? `
+    <div class="campo" style="margin-bottom:10px;">
+      <label style="font-size:11px; text-transform:uppercase; letter-spacing:0.5px; color:var(--texto-tenue);">Día del turno</label>
+      <select id="selector-fecha-reporte" style="width:100%; padding:8px 10px; border:1px solid var(--borde); border-radius:var(--radio-chico); background:var(--bg-input); color:var(--texto); font-size:13px;">
+        ${dias.map(d => `<option value="${d}" ${d === fechaActual ? "selected" : ""}>${formatearFecha(d)}</option>`).join("")}
+      </select>
+    </div>` : `<div class="sheet-sub" style="margin-bottom:10px;">Sin historial registrado aún.</div>`;
+
   cont.innerHTML = `
     <h2>Reportes</h2>
-    <div class="sheet-sub">Acumulado de todo el historial guardado</div>
+    ${selectorDias}
+    <div class="sheet-sub">${fechaActual ? formatearFecha(fechaActual) : "Todo el historial"}</div>
 
     <div class="grid-metricas">
       <div class="metrica"><div class="metrica-valor">${r.total_servicios}</div><div class="metrica-label">Servicios</div></div>
@@ -674,25 +835,53 @@ function renderSheetReportes(reporte) {
           `).join("")}
         </div>`}
 
-    <div class="subtitulo-seccion">Mesas más usadas</div>
-    ${reporte.ranking_mesas.length === 0
-      ? `<div class="vacio">Sin servicios registrados todavía.</div>`
-      : `<div class="lista-meseros">
-          ${reporte.ranking_mesas.slice(0, 8).map(m => `
-            <div class="fila-mesero">
-              <div class="orden-badge">${m.mesa_numero}</div>
-              <div class="fila-info" style="border:none; padding:0; flex:1;">
-                <span>${m.total_servicios} servicios</span>
-                <span>${m.duracion_promedio_minutos ?? "—"} min prom.</span>
-              </div>
+    <div class="subtitulo-seccion">Mesas — servicios de hoy</div>
+    <div class="lista-meseros" id="lista-mesas-reporte">
+      ${reporte.ranking_mesas.map(m => `
+        <div class="fila-mesero mesa-reporte-item" data-mesa-id="${m.mesa_id}" style="cursor:${m.total_servicios > 0 ? 'pointer' : 'default'};">
+          <div class="orden-badge">${m.mesa_numero}</div>
+          <div style="flex:1;">
+            <div style="font-weight:600; font-size:13px;">${m.total_servicios} servicio${m.total_servicios !== 1 ? "s" : ""}${m.duracion_promedio_minutos ? " · " + m.duracion_promedio_minutos + " min prom." : ""}</div>
+          </div>
+          ${m.total_servicios > 0 ? `<div style="font-size:18px; color:var(--texto-tenue);" class="flecha-detalle-${m.mesa_id}">›</div>` : ""}
+        </div>
+        <div class="detalle-servicios-${m.mesa_id}" style="display:none; padding:4px 8px 8px 42px;">
+          ${m.servicios.map(s => `
+            <div style="font-size:12px; color:var(--texto-tenue); padding:3px 0; border-bottom:1px solid var(--borde-suave);">
+              ${s.hora_inicio}–${s.hora_fin} · ${s.num_personas} personas · ${s.duracion_minutos} min
             </div>
           `).join("")}
-        </div>`}
+        </div>
+      `).join("")}
+    </div>
 
     <button class="btn btn-fantasma" id="btn-cerrar-sheet" style="width:100%; margin-top:16px;">Cerrar</button>
   `;
 
   document.getElementById("btn-cerrar-sheet").addEventListener("click", cerrarSheet);
+
+  // Selector de día
+  const sel = document.getElementById("selector-fecha-reporte");
+  if (sel) {
+    sel.addEventListener("change", async () => {
+      const nuevaFecha = sel.value;
+      cont.innerHTML = `<h2>Reportes</h2><div class="vacio">Cargando…</div>`;
+      await cargarYRenderReporte(nuevaFecha, dias);
+    });
+  }
+
+  // Toggle detalle de cada mesa
+  document.querySelectorAll(".mesa-reporte-item").forEach(item => {
+    item.addEventListener("click", () => {
+      const id = item.dataset.mesaId;
+      const detalle = document.querySelector(`.detalle-servicios-${id}`);
+      const flecha = document.querySelector(`.flecha-detalle-${id}`);
+      if (!detalle) return;
+      const abierto = detalle.style.display !== "none";
+      detalle.style.display = abierto ? "none" : "block";
+      if (flecha) flecha.textContent = abierto ? "›" : "⌄";
+    });
+  });
 }
 
 /* ============================================================
@@ -792,19 +981,44 @@ function abrirSheetMesa(mesaId) {
     return;
   }
 
+  if (reservaASentar && mesa.estado === "libre") {
+    sentarReservaEnMesa(mesa, reservaASentar);
+    return;
+  }
+
   mesaSeleccionada = mesaId;
-  renderSheetMesa(mesa);
-  abrirSheet();
+  // Refrescar el siguiente mesero justo antes de pintar el sheet
+  // para que meserosSugeridos() siempre use el dato más fresco
+  refrescarSiguienteMesero().then(() => {
+    renderSheetMesa(mesa);
+    abrirSheet();
+  });
 }
 
 async function sentarGrupoDeEsperaEnMesa(mesa, grupo) {
   const ok = await post(`/api/mesa/${mesa.id}/ocupar`, {
-    cliente_nombre: grupo.nombre_grupo,
     num_personas: grupo.num_personas,
     espera_id: grupo.id,
   });
   esperaASentar = null;
-  if (ok) mostrarToast(`${grupo.nombre_grupo} sentado en mesa ${mesa.numero}`);
+  if (ok) {
+    mostrarToast(`${grupo.nombre_grupo} sentado en mesa ${mesa.numero}`);
+    refrescarSiguienteMesero();
+  }
+}
+
+async function sentarReservaEnMesa(mesa, reserva) {
+  // Reserva la mesa (amarillo) con el nombre y personas de la reservación
+  const ok = await post(`/api/mesa/${mesa.id}/reservar`, {
+    cliente_nombre: reserva.nombre,
+    num_personas: reserva.num_personas,
+  });
+  if (ok) {
+    await post(`/api/reservaciones/${reserva.id}/atendida`);
+    await cargarReservaciones();
+    mostrarToast(`Mesa ${mesa.numero} reservada para ${reserva.nombre} — cuando llegue toca "Llegó"`);
+  }
+  reservaASentar = null;
 }
 
 /* ============================================================
@@ -904,37 +1118,44 @@ function renderSheetMesa(mesa) {
 }
 
 /* ---- Mesa LIBRE: ocupar, reservar, unir ---- */
+function cantidadMeseros(numPersonas) {
+  // 1 mesero hasta 11 personas, 2 desde 12, 3 desde 18, etc.
+  if (numPersonas < 12) return 1;
+  return Math.floor(numPersonas / 6);
+}
+
+function meserosSugeridos(numPersonas) {
+  const cantidad = cantidadMeseros(numPersonas);
+  const activos = estado.meseros.filter(m => m.activo)
+    .sort((a, b) => a.orden_turno - b.orden_turno);
+  if (activos.length === 0) return [];
+  let inicio = 0;
+  if (siguienteMesero) {
+    const idx = activos.findIndex(m => m.mesero_id === siguienteMesero.id);
+    if (idx >= 0) inicio = idx;
+  }
+  const resultado = [];
+  for (let i = 0; i < Math.min(cantidad, activos.length); i++) {
+    resultado.push(activos[(inicio + i) % activos.length]);
+  }
+  return resultado;
+}
+
 function sheetMesaLibre(mesa) {
   const grupoUnion = grupoDeUnion(mesa.id);
   const hayOtrasLibres = estado.mesas.some(m => m.id !== mesa.id && m.estado === "libre");
+  const activos = estado.meseros.filter(m => m.activo);
   return `
     <h2>Mesa ${mesa.numero}${mesa.es_balcon ? " · balcón" : ""}</h2>
     <div class="sheet-sub">Libre</div>
 
     <div class="campo">
-      <label for="campo-nombre-ocupar">Nombre del cliente</label>
-      <input id="campo-nombre-ocupar" type="text" placeholder="Ej. Familia Pérez" autocomplete="off">
-    </div>
-    <div class="campo">
       <label for="campo-personas-ocupar">Número de personas</label>
-      <input id="campo-personas-ocupar" type="number" min="1" inputmode="numeric">
+      <input id="campo-personas-ocupar" type="number" min="1" inputmode="numeric" placeholder="Ej. 4">
     </div>
 
     <div class="acciones-sheet">
-      <button class="btn btn-exito" id="btn-ocupar">Sentar grupo</button>
-      <button class="btn btn-fantasma" id="btn-reservar-toggle">Reservar para más tarde</button>
-    </div>
-
-    <div id="bloque-reservar" style="display:none; margin-top:14px;">
-      <div class="campo">
-        <label for="campo-nombre-reservar">Nombre de la reserva</label>
-        <input id="campo-nombre-reservar" type="text" placeholder="Ej. Sr. Gómez" autocomplete="off">
-      </div>
-      <div class="campo">
-        <label for="campo-personas-reservar">Número de personas</label>
-        <input id="campo-personas-reservar" type="number" min="1" inputmode="numeric">
-      </div>
-      <button class="btn btn-primario" id="btn-confirmar-reservar" style="width:100%;">Confirmar reserva</button>
+      <button class="btn btn-exito" id="btn-ocupar">Sentar</button>
     </div>
 
     <hr style="border:none; border-top:1px solid var(--borde-suave); margin:16px 0;">
@@ -951,33 +1172,28 @@ function sheetMesaLibre(mesa) {
   `;
 }
 
+
+
 function cablearSheetLibre(mesa) {
   document.getElementById("btn-cerrar-sheet").addEventListener("click", cerrarSheet);
 
+  const inputPersonas = document.getElementById("campo-personas-ocupar");
+
   document.getElementById("btn-ocupar").addEventListener("click", async () => {
-    const nombre = document.getElementById("campo-nombre-ocupar").value.trim();
-    const personas = parseInt(document.getElementById("campo-personas-ocupar").value, 10);
-    if (!nombre || !personas || personas < 1) {
-      mostrarToast("Falta el nombre o el número de personas");
+    const personas = parseInt(inputPersonas.value, 10);
+    if (!personas || personas < 1) {
+      mostrarToast("Falta el número de personas");
       return;
     }
-    const ok = await post(`/api/mesa/${mesa.id}/ocupar`, { cliente_nombre: nombre, num_personas: personas });
-    if (ok) { cerrarSheet(); mostrarToast(`Mesa ${mesa.numero} ocupada`); }
-  });
-
-  document.getElementById("btn-reservar-toggle").addEventListener("click", () => {
-    document.getElementById("bloque-reservar").style.display = "block";
-  });
-
-  document.getElementById("btn-confirmar-reservar").addEventListener("click", async () => {
-    const nombre = document.getElementById("campo-nombre-reservar").value.trim();
-    const personas = parseInt(document.getElementById("campo-personas-reservar").value, 10);
-    if (!nombre || !personas || personas < 1) {
-      mostrarToast("Falta el nombre o el número de personas");
-      return;
+    // El servidor asigna los meseros automáticamente por FIFO según num_personas
+    const ok = await post(`/api/mesa/${mesa.id}/ocupar`, {
+      num_personas: personas,
+    });
+    if (ok) {
+      cerrarSheet();
+      mostrarToast(`Mesa ${mesa.numero} ocupada`);
+      refrescarSiguienteMesero();
     }
-    const ok = await post(`/api/mesa/${mesa.id}/reservar`, { cliente_nombre: nombre, num_personas: personas });
-    if (ok) { cerrarSheet(); mostrarToast(`Mesa ${mesa.numero} reservada`); }
   });
 
   const btnIniciarUnion = document.getElementById("btn-iniciar-union");
@@ -1009,7 +1225,7 @@ function sheetMesaOcupada(mesa) {
 
     <div class="fila-info"><span>Cliente</span><span>${escapeHtml(mesa.cliente_nombre || "—")}</span></div>
     <div class="fila-info"><span>Personas</span><span>${mesa.num_personas ?? "—"}</span></div>
-    <div class="fila-info"><span>Mesero</span><span>${escapeHtml(mesa.mesero_nombre || "—")}</span></div>
+    <div class="fila-info"><span>Mesero${mesa.meseros && mesa.meseros.length > 1 ? "s" : ""}</span><span>${mesa.meseros && mesa.meseros.length > 0 ? mesa.meseros.map(m => escapeHtml(m.nombre)).join(", ") : escapeHtml(mesa.mesero_nombre || "—")}</span></div>
     <div class="fila-info"><span>Tiempo</span><span>${minutos}</span></div>
 
     ${esCandidata && !mesa.es_balcon && balconesLibres.length > 0 ? `
@@ -1154,4 +1370,69 @@ setInterval(() => {
     const mesaFresca = estado.mesas.find(m => m.id === mesaSeleccionada);
     if (mesaFresca) renderSheetMesa(mesaFresca);
   }
+  verificarAlertasReservaciones();
 }, 30000);
+
+// Recargar reservaciones cada 5 minutos por si se agregaron desde otro dispositivo
+setInterval(cargarReservaciones, 300000);
+
+/* ============================================================
+   SHEET: NUEVA RESERVACIÓN
+   ============================================================ */
+document.getElementById("btn-nueva-reserva").addEventListener("click", abrirSheetNuevaReserva);
+
+function abrirSheetNuevaReserva() {
+  esperaASentar = null;
+  reservaASentar = null;
+  mesaSeleccionada = null;
+  const cont = document.getElementById("sheet-contenido");
+  cont.innerHTML = `
+    <h2>Nueva reservación</h2>
+    <div class="sheet-sub">Agrega una reservación para hoy</div>
+    <div class="campo">
+      <label for="campo-res-nombre">Nombre</label>
+      <input id="campo-res-nombre" type="text" placeholder="Ej. Familia García" autocomplete="off">
+    </div>
+    <div class="campo">
+      <label for="campo-res-telefono">Teléfono (opcional)</label>
+      <input id="campo-res-telefono" type="tel" placeholder="Ej. 477 123 4567" inputmode="tel">
+    </div>
+    <div class="campo">
+      <label for="campo-res-personas">Número de personas</label>
+      <input id="campo-res-personas" type="number" min="1" inputmode="numeric" placeholder="Ej. 4">
+    </div>
+    <div class="campo">
+      <label for="campo-res-hora">Hora de la reservación</label>
+      <input id="campo-res-hora" type="time" placeholder="HH:MM">
+    </div>
+    <div class="acciones-sheet">
+      <button class="btn btn-primario" id="btn-confirmar-reserva-nueva">Guardar reservación</button>
+      <button class="btn btn-fantasma" id="btn-cancelar-reserva-nueva">Cancelar</button>
+    </div>
+  `;
+  document.getElementById("btn-cancelar-reserva-nueva").addEventListener("click", cerrarSheet);
+  document.getElementById("btn-confirmar-reserva-nueva").addEventListener("click", async () => {
+    const nombre = document.getElementById("campo-res-nombre").value.trim();
+    const telefono = document.getElementById("campo-res-telefono").value.trim();
+    const personas = parseInt(document.getElementById("campo-res-personas").value, 10);
+    const hora = document.getElementById("campo-res-hora").value;
+    if (!nombre || !personas || personas < 1 || !hora) {
+      mostrarToast("Falta nombre, personas u hora");
+      return;
+    }
+    const resp = await fetch("/api/reservaciones", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nombre, telefono, num_personas: personas, hora_reserva: hora }),
+    });
+    if (resp.ok) {
+      await cargarReservaciones();
+      cerrarSheet();
+      activarTab("reservaciones");
+      mostrarToast(`Reservación de ${nombre} a las ${hora} guardada`);
+    } else {
+      mostrarToast("No se pudo guardar la reservación");
+    }
+  });
+  abrirSheet();
+}

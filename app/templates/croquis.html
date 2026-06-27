@@ -58,33 +58,40 @@ button{font-family:inherit;}
 
 header.barra-superior{
   display:flex; align-items:center; justify-content:space-between;
-  padding:10px 14px;
+  padding:10px 12px;
   background:linear-gradient(135deg, #FFFFFF 0%, #F0F7FF 55%, #FFF8F0 100%);
   border-bottom:1.5px solid #E0D8CE; flex-shrink:0; z-index:5;
   box-shadow:0 3px 16px rgba(60,40,10,0.10);
-  gap:8px;
+  gap:6px;
 }
-.barra-titulo{display:flex; flex-direction:column; gap:1px; min-width:0;}
+.barra-titulo{display:flex; flex-direction:column; gap:1px; min-width:0; flex-shrink:1;}
 header.barra-superior h1{
-  font-family:var(--display); font-size:20px; font-weight:700; margin:0;
+  font-family:var(--display); font-size:19px; font-weight:700; margin:0;
   letter-spacing:0.5px;
   background:linear-gradient(120deg, #2D2519 30%, var(--balcon-acento) 100%);
   -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text;
-  white-space:nowrap;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
-.barra-superior-acciones{display:flex; align-items:center; gap:7px;}
+.barra-superior-acciones{display:flex; align-items:center; gap:5px; flex-shrink:0;}
 .btn-agregar-espera{
-  display:flex; align-items:center; gap:4px; padding:7px 12px;
+  display:flex; align-items:center; gap:3px; padding:6px 10px;
   background:linear-gradient(160deg, var(--balcon-acento), #2E72CC);
   color:white; border:none; border-radius:999px;
-  font-size:12px; font-weight:600; font-family:var(--cuerpo); cursor:pointer;
+  font-size:11.5px; font-weight:600; font-family:var(--cuerpo); cursor:pointer;
   box-shadow:0 2px 8px rgba(74,143,231,0.28);
   transition:transform 0.12s, box-shadow 0.12s;
   white-space:nowrap;
 }
 .btn-agregar-espera:active{transform:scale(0.96); box-shadow:0 1px 4px rgba(74,143,231,0.20);}
-.btn-agregar-espera .signo-mas{font-size:14px; font-weight:700; line-height:1;}
+.btn-agregar-espera .signo-mas{font-size:13px; font-weight:700; line-height:1;}
+/* En pantallas muy pequeñas: ocultar texto, solo emoji */
+.btn-label{display:inline;}
+@media (max-width: 390px){
+  .btn-label{display:none;}
+  .btn-agregar-espera{padding:6px 9px;}
+}
 .btn-meseros{background:var(--bg-elevado); border:1px solid var(--borde); box-shadow:none; color:var(--texto);}
+.btn-reserva{background:var(--reservada-fondo); border:1px solid var(--reservada); box-shadow:none; color:#B07010;}
 .btn-menu{
   display:flex; align-items:center; justify-content:center;
   width:32px; height:32px; padding:0;
@@ -390,10 +397,13 @@ header.barra-superior .estado-conexion{
     </div>
     <div class="barra-superior-acciones">
       <button class="btn-agregar-espera btn-meseros" id="btn-meseros" aria-label="Gestionar meseros" title="Meseros del turno">
-        <span aria-hidden="true">👤</span> Meseros
+        <span class="btn-label">Meseros</span>
+      </button>
+      <button class="btn-agregar-espera btn-reserva" id="btn-nueva-reserva" aria-label="Nueva reservación" title="Agregar reservación">
+        <span class="btn-label">Reserva</span>
       </button>
       <button class="btn-agregar-espera" id="btn-fab" aria-label="Agregar grupo a la espera" title="Agregar a la espera">
-        <span class="signo-mas" aria-hidden="true">+</span><span>Espera</span>
+        <span class="signo-mas">+</span><span class="btn-label"> Espera</span>
       </button>
       <button class="btn-menu" id="btn-menu" aria-label="Más opciones" title="Más opciones">⋮</button>
     </div>
@@ -415,10 +425,12 @@ header.barra-superior .estado-conexion{
   <div class="panel-inferior">
     <div class="tabs">
       <button class="tab activo" data-tab="espera">Espera <span class="contador" id="contador-espera">0</span></button>
-      <button class="tab" data-tab="balcon">Candidatos a balcón <span class="contador" id="contador-balcon">0</span></button>
+      <button class="tab" data-tab="reservaciones">Reservas <span class="contador" id="contador-reservaciones">0</span></button>
+      <button class="tab" data-tab="balcon">Balcón <span class="contador" id="contador-balcon">0</span></button>
     </div>
     <div class="tab-contenido">
       <div class="tab-panel activo" id="panel-espera"></div>
+      <div class="tab-panel" id="panel-reservaciones"></div>
       <div class="tab-panel" id="panel-balcon"></div>
     </div>
   </div>

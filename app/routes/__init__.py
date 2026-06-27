@@ -12,3 +12,4 @@ from app.routes import meseros  # noqa: E402,F401
 from app.routes import mesas_unidas  # noqa: E402,F401
 from app.routes import reportes  # noqa: E402,F401
 from app.routes import turno  # noqa: E402,F401
+from app.routes import reservaciones  # noqa: E402,F401

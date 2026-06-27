@@ -17,16 +17,19 @@ from app.extensions import db
 from app.models import HistorialServicio, Mesa, Mesero
 
 
-def _query_base(desde: datetime | None = None, hasta: datetime | None = None):
+def _query_base(desde: datetime | None = None, hasta: datetime | None = None, fecha_turno: str | None = None):
     q = HistorialServicio.query.filter_by(descartado=False)
-    if desde is not None:
-        q = q.filter(HistorialServicio.hora_inicio >= desde)
-    if hasta is not None:
-        q = q.filter(HistorialServicio.hora_inicio <= hasta)
+    if fecha_turno is not None:
+        q = q.filter(HistorialServicio.fecha_turno == fecha_turno)
+    else:
+        if desde is not None:
+            q = q.filter(HistorialServicio.hora_inicio >= desde)
+        if hasta is not None:
+            q = q.filter(HistorialServicio.hora_inicio <= hasta)
     return q
 
 
-def resumen_general(desde: datetime | None = None, hasta: datetime | None = None) -> dict:
+def resumen_general(desde: datetime | None = None, hasta: datetime | None = None, fecha_turno: str | None = None) -> dict:
     """
     Métricas agregadas de todo el periodo solicitado:
     - total de servicios completados
@@ -36,7 +39,7 @@ def resumen_general(desde: datetime | None = None, hasta: datetime | None = None
       sentaron directo
     - total de personas atendidas
     """
-    q = _query_base(desde, hasta)
+    q = _query_base(desde, hasta, fecha_turno)
     registros = q.all()
 
     total_servicios = len(registros)
@@ -71,7 +74,7 @@ def resumen_general(desde: datetime | None = None, hasta: datetime | None = None
     }
 
 
-def ranking_meseros(desde: datetime | None = None, hasta: datetime | None = None) -> list[dict]:
+def ranking_meseros(desde: datetime | None = None, hasta: datetime | None = None, fecha_turno: str | None = None) -> list[dict]:
     """
     Por cada mesero: cuántos servicios completó y su duración promedio,
     ordenado de más a menos servicios. Solo incluye meseros con al
@@ -105,42 +108,50 @@ def ranking_meseros(desde: datetime | None = None, hasta: datetime | None = None
     return resultado
 
 
-def ranking_mesas(desde: datetime | None = None, hasta: datetime | None = None) -> list[dict]:
+def ranking_mesas(desde: datetime | None = None, hasta: datetime | None = None, fecha_turno: str | None = None) -> list[dict]:
     """
-    Por cada mesa: cuántas veces se ocupó y su duración promedio de
-    servicio, ordenado de más a menos usada. Útil para detectar qué
-    mesas rotan más rápido o más lento.
+    Todas las mesas con sus servicios detallados (num_personas, hora_inicio, hora_fin).
+    Incluye mesas sin servicios también.
     """
-    q = _query_base(desde, hasta)
+    q = _query_base(desde, hasta, fecha_turno)
     registros = q.all()
 
     por_mesa: dict[int, list[HistorialServicio]] = {}
     for r in registros:
         por_mesa.setdefault(r.mesa_id, []).append(r)
 
+    todas_las_mesas = Mesa.query.order_by(Mesa.numero).all()
+
     resultado = []
-    for mesa_id, regs in por_mesa.items():
-        mesa = db.session.get(Mesa, mesa_id)
+    for mesa in todas_las_mesas:
+        regs = por_mesa.get(mesa.id, [])
         duraciones = [r.duracion_minutos for r in regs if r.duracion_minutos is not None]
-        resultado.append(
-            {
-                "mesa_id": mesa_id,
-                "mesa_numero": mesa.numero if mesa else None,
-                "total_servicios": len(regs),
-                "duracion_promedio_minutos": (
-                    round(sum(duraciones) / len(duraciones), 1) if duraciones else None
-                ),
-            }
-        )
+        servicios_detalle = []
+        for r in sorted(regs, key=lambda x: x.hora_inicio, reverse=True):
+            servicios_detalle.append({
+                "num_personas": r.num_personas,
+                "hora_inicio": r.hora_inicio.strftime("%H:%M"),
+                "hora_fin": r.hora_fin.strftime("%H:%M"),
+                "duracion_minutos": r.duracion_minutos,
+            })
+        resultado.append({
+            "mesa_id": mesa.id,
+            "mesa_numero": mesa.numero,
+            "total_servicios": len(regs),
+            "duracion_promedio_minutos": (
+                round(sum(duraciones) / len(duraciones), 1) if duraciones else None
+            ),
+            "servicios": servicios_detalle,
+        })
 
     resultado.sort(key=lambda r: r["total_servicios"], reverse=True)
     return resultado
 
 
-def reporte_completo(desde: datetime | None = None, hasta: datetime | None = None) -> dict:
+def reporte_completo(desde: datetime | None = None, hasta: datetime | None = None, fecha_turno: str | None = None) -> dict:
     """Junta las tres vistas en un solo payload, para un solo GET desde el frontend."""
     return {
-        "resumen": resumen_general(desde, hasta),
-        "ranking_meseros": ranking_meseros(desde, hasta),
-        "ranking_mesas": ranking_mesas(desde, hasta),
+        "resumen": resumen_general(desde, hasta, fecha_turno),
+        "ranking_meseros": ranking_meseros(desde, hasta, fecha_turno),
+        "ranking_mesas": ranking_mesas(desde, hasta, fecha_turno),
     }
